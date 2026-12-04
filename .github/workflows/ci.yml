@@ -1,0 +1,91 @@
+# GitHub Actions: the default (hardware-free) test tier and ruff on every push
+# to a branch of this repository. The opt-in `mcp39f` tier needs a real
+# MCP39F511N board over USB (--run-mcp39f) and is not run in CI; see
+# docs/hardware-testing.md.
+#
+# The jobs run on the project's self-hosted runner (label `monitoring-ci`), in
+# the uv image as root. There is no pull_request trigger: a pull request from
+# a fork gets no run on that runner; the maintainer reviews it, then pushes its
+# commits to a branch of this repository.
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The default tier: scripted transactions, the captures of tests/data/ and a
+  # pty in place of the port (tools/fake_meter.py); no serial device is opened.
+  # The checkout is not named `mcp39f`, so the package imports through the
+  # editable install uv makes of the project (setuptools package-dir). The job
+  # runs as root: the tests that need a non-root user skip themselves.
+  pytest:
+    runs-on: [self-hosted, linux, monitoring-ci]
+    container: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+    timeout-minutes: 30
+    steps:
+      # The runner's work directory belongs to the runner's user: the last
+      # step gives it back what this root job writes there. Without git in
+      # the image, checkout would download a tarball instead of cloning.
+      - name: Prepare the container
+        run: |
+          echo "RUNNER_OWNER=$(stat -c %u:%g "$(dirname "$RUNNER_TEMP")")" >> "$GITHUB_ENV"
+          echo "UV_CACHE_DIR=$GITHUB_WORKSPACE/.uv-cache" >> "$GITHUB_ENV"
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .uv-cache
+          key: uv-pytest-${{ hashFiles('uv.lock') }}
+      - run: uv run pytest
+      - name: Give the work directory back to the runner's user
+        if: always()
+        run: |
+          if [ -n "${RUNNER_OWNER:-}" ]; then
+              chown -R "$RUNNER_OWNER" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+          fi
+
+  # Lint: ruff with the rules of pyproject.toml ([tool.ruff]), at the version
+  # uv.lock pins. Blocking: a finding fails the run. Only the dev group is
+  # installed.
+  ruff:
+    runs-on: [self-hosted, linux, monitoring-ci]
+    container: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+    timeout-minutes: 15
+    steps:
+      - name: Prepare the container
+        run: |
+          echo "RUNNER_OWNER=$(stat -c %u:%g "$(dirname "$RUNNER_TEMP")")" >> "$GITHUB_ENV"
+          echo "UV_CACHE_DIR=$GITHUB_WORKSPACE/.uv-cache" >> "$GITHUB_ENV"
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .uv-cache
+          key: uv-ruff-${{ hashFiles('uv.lock') }}
+      - run: uv run --only-group dev ruff check
+      - name: Give the work directory back to the runner's user
+        if: always()
+        run: |
+          if [ -n "${RUNNER_OWNER:-}" ]; then
+              chown -R "$RUNNER_OWNER" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+          fi

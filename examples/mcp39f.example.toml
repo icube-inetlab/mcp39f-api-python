@@ -1,0 +1,20 @@
+# Example configuration: one MCP39F511N board, both channels (docs/configuration.md).
+[[device]]
+# Identifies the unit in every output line: the chip has no serial number.
+name = "meter1"
+# Prefer the stable /dev/serial/by-id/ path of the board's USB bridge.
+port = "/dev/serial/by-id/usb-Microchip_Technology_Inc._MCP2221_USB-I2C_UART_Combo-if00"
+model = "MCP39F511N"
+mains_hz = 50
+channels = [
+  { index = 1, name = "outlet 1" },
+  { index = 2, name = "outlet 2", enabled = true, group = "rack", tags = ["spare"] },
+]
+
+  # Required, no default: what one LSB of the voltage, current and power
+  # registers is worth depends on the board's calibration. These are the values
+  # of an ADM00706 demo board as shipped; verify yours with `mcp39f check`.
+  [device.resolution]
+  voltage_v = 0.1
+  current_a = 0.0001
+  power_w = 0.01

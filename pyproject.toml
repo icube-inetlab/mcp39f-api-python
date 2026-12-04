@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcp39f"
+version = "0.1.0"
+description = "Driver for the Microchip MCP39F511N mains power monitor"
+readme = "README.md"
+license = "BSD-3-Clause"
+requires-python = ">=3.12"
+dependencies = ["pyserial>=3.5"]
+
+[project.scripts]
+mcp39f = "mcp39f.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[tool.setuptools]
+# The repository root is the package itself (the `mcp39f/` submodule of
+# monitoring). Every subpackage must be listed: one left out still imports from
+# an editable install but is missing from the wheel.
+package-dir = {"mcp39f" = "."}
+packages = [
+    "mcp39f",
+    "mcp39f.config",
+    "mcp39f.device",
+    "mcp39f.output",
+    "mcp39f.protocol",
+    "mcp39f.tools",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "mcp39f: requires an MCP39F511N board over USB (enable with --run-mcp39f)",
+]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["build"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]

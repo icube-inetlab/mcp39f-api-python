@@ -1,0 +1,21 @@
+# Byte-compiled / optimized
+__pycache__/
+*.py[cod]
+
+# Packaging / envs (setuptools writes build/ and *.egg-info/ into the repo root)
+*.egg-info/
+build/
+dist/
+.venv/
+
+# Test / tooling caches
+.pytest_cache/
+.ruff_cache/
+
+# Local captures and outputs
+*.jsonl
+!tests/data/*.jsonl
+
+# Local assistant state (never versioned)
+.claude/
+CLAUDE.md
