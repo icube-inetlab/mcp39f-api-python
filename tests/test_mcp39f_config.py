@@ -305,6 +305,7 @@ CASES = [
     ("model-lower", _set("model", "mcp39f511n"), f"{D0}.model: 'mcp39f511n' must be 'MCP39F511N'"),
     ("model-other", _set("model", "PPK2"), f"{D0}.model: 'PPK2' must be 'MCP39F511N'"),
     ("model-int", _set("model", 3), f"{D0}.model: {TEXT64}"),
+    ("model-65", _set("model", "M" * 65), f"{D0}.model: {TEXT64}"),
     # mains_hz
     (
         "mains-60",

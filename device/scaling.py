@@ -32,33 +32,23 @@ class Scaled:
     power_factor: tuple[float, float]  # signed
 
 
-def _signed(magnitude: int, status: int, sign_bit: int) -> int:
-    return magnitude if status & sign_bit else -magnitude
-
-
 def scale(outputs: Outputs, resolution: Resolution) -> Scaled:
-    status = outputs.status
+    power_w = resolution.power_w
+    active = _signed(outputs.active_power, outputs.status, SIGN_ACTIVE_BITS)
+    reactive = _signed(outputs.reactive_power, outputs.status, SIGN_REACTIVE_BITS)
     return Scaled(
         voltage=outputs.voltage * resolution.voltage_v,
         frequency=outputs.frequency * FREQUENCY_HZ_PER_LSB,
         current=_pair(outputs.current, resolution.current_a),
-        power=_pair(
-            tuple(
-                _signed(p, status, bit)
-                for p, bit in zip(outputs.active_power, SIGN_ACTIVE_BITS, strict=True)
-            ),
-            resolution.power_w,
-        ),
-        reactive_power=_pair(
-            tuple(
-                _signed(q, status, bit)
-                for q, bit in zip(outputs.reactive_power, SIGN_REACTIVE_BITS, strict=True)
-            ),
-            resolution.power_w,
-        ),
-        apparent_power=_pair(outputs.apparent_power, resolution.power_w),
+        power=_pair(active, power_w),
+        reactive_power=_pair(reactive, power_w),
+        apparent_power=_pair(outputs.apparent_power, power_w),
         power_factor=_pair(outputs.power_factor, POWER_FACTOR_PER_LSB),
     )
+
+
+def _signed(raw: tuple[int, int], status: int, sign_bits: tuple[int, int]) -> tuple[int, ...]:
+    return tuple(p if status & bit else -p for p, bit in zip(raw, sign_bits, strict=True))
 
 
 def _pair(raw: tuple[int, ...], per_lsb: float) -> tuple[float, float]:

@@ -1588,6 +1588,29 @@ def test_a_keyboard_interrupt_in_the_blocking_wait_cleans_up(tmp_path, monkeypat
     _assert_error_end(out, info, error)
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["whole-run", "exception"])
+def test_replay_to_stdout_leaves_it_open(tmp_path, monkeypatch, capfd, fails):
+    """Unlike a file, stdout is the caller's: open after a run and after an error."""
+    config = write_config(tmp_path, device())
+    argv = ["replay", str(DATA_DIR / "poll-short5s.jsonl"), "--config", str(config)]
+    error = Boom("in the pipeline")
+    if fails:
+        _fail_feed(monkeypatch, 100, error, tmp_path / "none", [])
+        with pytest.raises(Boom) as info:
+            cli.main(argv)
+        assert info.value is error
+    else:
+        assert cli.main(argv) == 0
+    assert not sys.stdout.closed and not sys.stdout.buffer.closed
+    print("still open", flush=True)
+    *lines, last = capfd.readouterr().out.splitlines()
+    assert last == "still open"
+    recs = records(lines)
+    assert recs[0]["record"] == "run"
+    assert recs[-1]["record"] == "summary"
+    assert recs[-1]["end_reason"] == ("error" if fails else "eof")
+
+
 class FlakyFile:
     """The output file; its ``fail_at``-th write raises, once or for good."""
 

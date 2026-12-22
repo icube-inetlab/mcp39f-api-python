@@ -62,7 +62,6 @@ def _devices(data: dict[str, Any]) -> tuple[Device, ...]:
 
 
 def _device(d: Any, where: str) -> Device:
-    _check_table(d, where)
     _check_keys(d, _DEVICE_KEYS, where)
     name = _required_text(d, "name", where)
     if not NAME_RE.fullmatch(name):
@@ -112,7 +111,6 @@ def _resolution(r: Any, where: str) -> Resolution:
             "is required: a table with voltage_v, current_a and power_w, what one LSB of the "
             "registers is worth on this board",
         )
-    _check_table(r, where)
     _check_keys(r, set(_RESOLUTION_KEYS), where)
     values = []
     for key in _RESOLUTION_KEYS:
@@ -138,7 +136,6 @@ def _channels(raw: Any, where: str) -> tuple[Channel, ...]:
 
 
 def _channel(c: Any, where: str, limit: int) -> Channel:
-    _check_table(c, where)
     _check_keys(c, _CHANNEL_KEYS, where)
     index = c.get("index")
     if type(index) is not int:
@@ -149,7 +146,7 @@ def _channel(c: Any, where: str, limit: int) -> Channel:
     enabled = c.get("enabled", True)
     if not isinstance(enabled, bool):
         raise _Located(f"{where}.enabled", "must be true or false")
-    group = _text(c, "group", where)
+    group = None if c.get("group") is None else _required_text(c, "group", where)
     tags = c.get("tags", [])
     if not isinstance(tags, list) or len(tags) > MAX_TAGS:
         raise _Located(f"{where}.tags", f"must be an array of at most {MAX_TAGS} strings")
@@ -161,16 +158,9 @@ def _channel(c: Any, where: str, limit: int) -> Channel:
 
 
 def _required_text(d: dict[str, Any], key: str, where: str, limit: int = MAX_TEXT) -> str:
-    value = _text(d, key, where, limit)
-    if value is None:
-        raise _Located(f"{where}.{key}", "is required")
-    return value
-
-
-def _text(d: dict[str, Any], key: str, where: str, limit: int = MAX_TEXT) -> str | None:
     value = d.get(key)
     if value is None:
-        return None
+        raise _Located(f"{where}.{key}", "is required")
     if not _printable_within(value, limit):
         raise _Located(f"{where}.{key}", _text_rule(limit))
     return str(value)
@@ -190,12 +180,9 @@ def _text_rule(limit: int) -> str:
     return f"must be printable text of 1 to {limit} bytes in UTF-8"
 
 
-def _check_table(d: Any, where: str) -> None:
+def _check_keys(d: Any, allowed: set[str], where: str) -> None:
     if not isinstance(d, dict):
         raise _Located(where, "must be a table")
-
-
-def _check_keys(d: dict[str, Any], allowed: set[str], where: str) -> None:
     unknown = sorted(set(d) - allowed)
     if unknown:
         raise _Located(where, f"unknown key {unknown[0]!r} (allowed: {', '.join(sorted(allowed))})")

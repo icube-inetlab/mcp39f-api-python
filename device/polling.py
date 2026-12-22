@@ -340,7 +340,7 @@ class Detector:
         assert self._last_valid_ns is not None
         self._failed = True
         self._end_poll()
-        silent_now = self._silent_at(t_ns)
+        silent_now = self._lost(t_ns)
         if not self._silent and silent_now:
             self._silent = True
             self._pending = None  # the change may be two results old by the time B answers
@@ -374,13 +374,6 @@ class Detector:
             gap_ns = t_ns - self._last_valid_ns
             threshold_ns = self._silence_ns()
             return gap_ns >= threshold_ns if self._failed else gap_ns > threshold_ns
-        return t_ns - self._ref_ns - FRAME_A_WIRE_NS > self._period_ns
-
-    def _silent_at(self, t_ns: int) -> bool:
-        """A failed request returned at ``t_ns`` makes the meter silent."""
-        assert self._last_valid_ns is not None and self._ref_ns is not None
-        if self.accumulation_n == THRESHOLD_RULE_N:
-            return t_ns - self._last_valid_ns >= self._silence_ns()
         return t_ns - self._ref_ns - FRAME_A_WIRE_NS > self._period_ns
 
     def _set_line(self, line_mhz: int) -> None:

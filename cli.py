@@ -13,7 +13,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import BinaryIO
@@ -148,21 +148,16 @@ def _check_output(path: Path | None) -> None:
         raise UsageError(f"{path} exists: give a new file")
 
 
-def _open_output(path: Path | None) -> BinaryIO:
+def _open_output(path: Path | None) -> AbstractContextManager[BinaryIO]:
     """Create the output once the run can start: a failed open leaves no file."""
     if path is None:
-        return sys.stdout.buffer
+        return nullcontext(sys.stdout.buffer)
     try:
         return path.open("xb")
     except FileExistsError:
         raise UsageError(f"{path} exists: give a new file") from None
     except OSError as exc:
         raise UsageError(f"{path}: cannot create: {exc}") from exc
-
-
-def _close(out: BinaryIO) -> None:
-    if out is not sys.stdout.buffer:
-        out.close()
 
 
 def _write(out: BinaryIO, lines: Iterable[str]) -> None:
@@ -262,16 +257,13 @@ def _read(args: argparse.Namespace) -> int:
     accumulation_n = accumulation_n_for(args.rows_per_s)
     with SerialPort(device.port) as port:
         meter = set_accumulation_n(port, probe(port), accumulation_n)
-        out = _open_output(args.output)
-        try:
+        with _open_output(args.output) as out:
             pipeline = Pipeline(selection, args.rows_per_s, meter=meter)
             detector = Detector(meter.accumulation_n, device.mains_hz, write=meter.write)
             reader = ThreadedReader(Poller(port, detector))
             with _error_summary(out, pipeline):
                 reason = _read_reader(pipeline, reader, args.seconds, out)
                 _write(out, pipeline.finish(reason))
-        finally:
-            _close(out)
     if reason == "port_lost":
         print(f"mcp39f: error: {reader.error}", file=sys.stderr)
         return 1
@@ -348,16 +340,13 @@ def _replay(args: argparse.Namespace) -> int:
     device = _device(args)
     selection = _selection(args, device)
     source = ReplayLog(args.capture)
-    out = _open_output(args.output)
-    try:
+    with _open_output(args.output) as out:
         pipeline = Pipeline(selection, args.rows_per_s, replay_start_ns=int(args.start * 10**9))
         with _error_summary(out, pipeline):
             head, transactions = read_head(source.transactions(), str(source.path))
             for reading in replay(transactions, head.detector(device.mains_hz)):
                 _write(out, pipeline.feed(reading))
             _write(out, pipeline.finish("eof"))
-    finally:
-        _close(out)
     return 0
 
 
