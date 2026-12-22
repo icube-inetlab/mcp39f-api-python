@@ -188,18 +188,8 @@ keeps its old length with the new N's scaling (910 V and 16 times the power
 after 4 to 0). At N=0: 2998 to 3000 results in 60 s (20.0 ms apart), none
 missed on a 10 ms grid; one frame B in about 20500 read the next result. [V]
 
-A mains cut mid-run at N=0, twice (`docs/hardware-testing.md`,
-M15): after its start-up the chip held N=4 and took the restart guard's write
-at once. Its first results after the start-up are not valid: about 33 ms after
-`AC_STATUS` cleared, 396 and 398 V (about sqrt(3.3) times the line), then
-272 V after a 31 ms interval, then normal values; consistent with first
-intervals about two line cycles too long, scaled as one cycle. At N=4 the same
-first result read 5 % high (M10). [V]
-
-Through monitoring, 30 minutes (`docs/hardware-testing.md`, M6):
-90001 polls, all answered; 5621 results and 3 `UNCHANGED` readings. Gaps
-between results: 320 ms, and about 306 ms (13 times) or 334 ms (25 times),
-when a poll met the chip computing (`docs/capabilities.md`, "Timestamps"). [V]
+The chip's first results after a mains return are not valid: 396 V, then 272 V
+at N=0, 5 % high at N=4 (`docs/hardware-testing.md`, M10 and M15). [V]
 
 ## Not verified
 
