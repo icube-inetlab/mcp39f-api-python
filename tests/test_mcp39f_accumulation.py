@@ -379,6 +379,19 @@ def test_a_valid_frame_a_over_one_period_after_the_last_ones_request_is_a_lost_r
             assert reading.kind is Kind.RESULT and asked == ["frame_b"], span
 
 
+@pytest.mark.parametrize(
+    ("before", "now", "lost"), [(50_000, 49_990, False), (49_990, 50_000, True)]
+)
+def test_the_period_a_span_is_held_to_is_the_new_frame_as(before, now, lost):
+    """A span of 20.002 ms at N=0: over a cycle of 50 Hz (20 ms), not of 49.99 Hz (20.004 ms)."""
+    c = Chip(Detector(0, 50))
+    c.poll(T0, R[0].with_(frequency=before))
+    done = T0 + WIRE + 20_002_000
+    reading, asked = c.poll(done, R[1].with_(frequency=now), sent=done - 6 * MS)
+    kind, reads = (Kind.BASELINE, []) if lost else (Kind.RESULT, ["frame_b"])
+    assert (reading.kind, reading.lost, asked) == (kind, lost, reads)
+
+
 @pytest.mark.parametrize("n", [0, 1, 2, 3])
 @pytest.mark.parametrize("kind", ["nak", "checksum_failed", "bad_reply"])
 def test_a_failed_frame_a_over_one_period_after_the_last_valid_ones_request_is_silent(n, kind):
@@ -1008,7 +1021,7 @@ def test_the_settles_end_restarts_the_unchanged_clock_at_k_1(n):
     # A steady input: inside the settle no deadline is due (no N read, no frame B).
     idle_until(c, w + 5 * MS + g, deadline, R[0], g)
     end = deadline + 7 * MS
-    reading, asked = c.poll(end, R[0])
+    reading, asked = c.poll(end, R[0], sent=end - 5 * MS)  # the clock starts at its return
     assert reading.kind is Kind.IDLE and asked == []
     first = end + p + 2 * g
     idle_until(c, end + g, first - 1, R[0], g)
@@ -1040,24 +1053,26 @@ def _after_4_to_0(t: int, w: int) -> Regs:
 def test_the_invalid_result_of_a_4_to_0_write_is_never_a_row():
     w = T0
     c = Chip(Detector(0, 50, write=NWrite(4, 0, w)))
-    readings = []
+    readings, rows = [], []
     t = w + 5 * MS
     while t < w + 700 * MS:
         regs = _after_4_to_0(t, w)
         reading, asked = c.poll(t, regs)
         readings.append((t, regs, reading.kind, asked))
+        if reading.kind in (Kind.RESULT, Kind.UNCHANGED):
+            rows.append((t, reading.frame_a, reading.frame_b))
         t += 10 * MS
     shown = [regs for t, regs, _, _ in readings]
     assert INVALID in shown  # the chip showed it, twice
-    rows = [(t, regs) for t, regs, kind, _ in readings if kind in (Kind.RESULT, Kind.UNCHANGED)]
-    assert all(regs != INVALID for _, regs in rows)
     # Before the deadline (340 ms after the ACK): the baseline, then nothing.
     assert [kind for t, _, kind, _ in readings if t < w + 340 * MS] == [Kind.BASELINE] + [
         Kind.IDLE
     ] * 33
     assert all(asked == [] for t, _, _, asked in readings if t < w + 360 * MS)
-    # From the result after the one the settle's end took, each is a row, none missed.
-    assert [t for t, _ in rows] == [w + k * MS for k in range(365, 700, 20)]
+    # From the result after the one the settle's end took (R[5]), each is a row, none missed.
+    assert rows == [
+        (w + (365 + 20 * k) * MS, R[6 + k].frame_a(), R[6 + k].frame_b()) for k in range(17)
+    ]
     assert {kind for t, _, kind, _ in readings if t >= w + 365 * MS} == {Kind.RESULT, Kind.IDLE}
 
 
@@ -1111,12 +1126,10 @@ def test_the_invalid_result_of_a_0_to_4_write_is_never_a_row_nor_unchanged(timed
         regs = _after_0_to_4(t, w)
         reading, asked = c.poll(t, regs)
         if reading.kind in (Kind.RESULT, Kind.UNCHANGED):
-            rows.append((t, reading.kind, regs))
+            rows.append((reading.kind, reading.frame_a, reading.frame_b))
         t += 20 * MS
-    assert rows and all(regs != INVALID_UP for _, _, regs in rows)
     # The three valid results after it (w + 335, 655, 975 ms), each a row; no UNCHANGED.
-    assert [kind for _, kind, _ in rows] == [Kind.RESULT] * 3
-    assert [regs for _, _, regs in rows] == [R[1], R[2], R[3]]
+    assert rows == [(Kind.RESULT, r.frame_a(), r.frame_b()) for r in (R[1], R[2], R[3])]
 
 
 @pytest.mark.parametrize("extra", [0, 1])

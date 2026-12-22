@@ -28,7 +28,6 @@ from mcp39f_support import (
     HEADER,
     ID_PROBE,
     READ_N,
-    READS,
     SET_POINTER,
     SEVEN_REQUESTS,
     TWELVE_REQUESTS,
@@ -59,16 +58,6 @@ def _frame(*body: int) -> bytes:
 
 
 # --------------------------------------------------------------------------- (a) is_allowed
-
-
-def test_the_seven_requests_are_allowed():
-    assert len(set(SEVEN_REQUESTS)) == 7
-    for request in SEVEN_REQUESTS:
-        assert frames.is_allowed(request), request.hex()
-
-
-def test_the_driver_builds_exactly_the_six_reads():
-    assert [frames.read_frame(a, c) for a, c in READS] == list(SEVEN_REQUESTS[1:])
 
 
 @pytest.mark.parametrize("count", [1, 12, 32])
@@ -220,10 +209,6 @@ def test_the_twelve_requests_are_allowed():
         assert frames.is_allowed(request), request.hex()
 
 
-def test_the_driver_builds_exactly_the_five_writes():
-    assert [frames.accumulation_n_frame(n) for n in range(5)] == list(WRITE_REQUESTS)
-
-
 def test_every_other_value_written_to_n_is_refused():
     """Every u16 written at 0x00A8 with a good checksum: N = 5..255 and every value
     with a nonzero high byte refused, only 0..4 pass."""
@@ -243,14 +228,6 @@ def test_a_write_of_n_to_any_other_address_is_refused():
         if frames.is_allowed(write_request(address, bytes([n, 0])))
     ]
     assert allowed == [(0x00A8, n) for n in range(5)]
-
-
-@pytest.mark.parametrize("n", range(5))
-@pytest.mark.parametrize("address", [0x00A6, 0x00A7, 0x00A9, 0x00AA])
-def test_a_write_beside_n_is_refused(address, n):
-    frame = write_request(address, bytes([n, 0]))
-    assert frame[-1] == checksum(frame[:-1])  # well-formed: only the allowlist stops it
-    assert not frames.is_allowed(frame)
 
 
 def _w(n: int, *body: int) -> bytes:

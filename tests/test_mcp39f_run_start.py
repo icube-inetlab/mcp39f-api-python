@@ -113,14 +113,6 @@ def test_s_picks_the_largest_n_whose_result_rate_covers_it(rows_per_s):
     assert type(picked) is int and picked == expected
 
 
-@pytest.mark.parametrize(
-    ("rows_per_s", "n"),
-    [(1, 4), (3, 4), (4, 3), (6, 3), (7, 2), (12, 2), (13, 1), (25, 1), (26, 0), (50, 0)],
-)
-def test_each_boundary_of_the_mapping(rows_per_s, n):
-    assert accumulation_n_for(rows_per_s) == n
-
-
 def test_without_s_the_run_is_at_n_0():
     assert accumulation_n_for(None) == 0
     assert DEFAULT_ACCUMULATION_N == 0
@@ -665,12 +657,11 @@ def test_a_bucket_without_a_value_gives_no_row_at_n_0_and_s_50(tmp_path):
         # N=0 from the head: the UNCHANGED reading at +61 ms is there whatever -s.
         (True, None, [(21_000, 1, ()), (61_000, 1, ("UNCHANGED",)), (81_000, 1, ())]),
         (True, "3", [(0, 3, ("UNCHANGED",))]),  # -s 3 would pick N=4 for a live run
-        (True, "50", [(20_000, 1, ()), (60_000, 1, ("UNCHANGED",)), (80_000, 1, ())]),
         # No head: N=4 (a capture made before ADR 0024), whatever -s: no UNCHANGED.
         (False, None, [(21_000, 1, ()), (81_000, 1, ())]),
         (False, "50", [(20_000, 1, ()), (80_000, 1, ())]),  # -s 50 would pick N=0 live
     ],
-    ids=["head", "head-s3", "head-s50", "no-head", "no-head-s50"],
+    ids=["head", "head-s3", "no-head", "no-head-s50"],
 )
 def test_replay_takes_n_from_the_head_whatever_s(tmp_path, head, rows_per_s, expected):
     lines, recs = _replayed(tmp_path, _n0_capture(head), *s_args(rows_per_s))

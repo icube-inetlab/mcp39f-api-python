@@ -458,3 +458,8 @@ def test_a_mismatch_names_its_channel_and_the_implied_value():
     ]
     both = units_mismatches(_calibration((3, 3)), Resolution(0.1, 0.0001, 0.02))
     assert [p.split(":")[0] for p in both] == ["channel 1", "channel 2"]
+    too_small = units_mismatches(_calibration((3, 3)), Resolution(0.1, 0.0001, 0.001))
+    assert [p.split(" (")[0] + p.split(")")[1] for p in too_small] == [
+        f"channel {c}: voltage_v x current_a x 10^3 is 0.01, the config's power_w is 0.001"
+        for c in (1, 2)
+    ]

@@ -244,6 +244,20 @@ def test_legacy_with_s_is_one_line_per_bucket_of_the_quadratic_mean():
     assert lines[1] == f"{t1 // 10**6}.{t1 % 10**6:06d} ; {float(second):.4f}"
 
 
+@pytest.mark.parametrize(
+    ("fmt", "value"),
+    [("rich", '"unit":"A","value":2.236067977e-05,"n":2,'), ("legacy", " ; 0.0224\n")],
+    ids=["rich", "legacy"],
+)
+def test_currents_of_a_few_10_ua_steps_keep_their_quadratic_mean(fmt, value):
+    """1 and 3 steps of a 10 uA board: sqrt(5) x 10 uA, below the bench board's 0.1 mA."""
+    cap = capture_of({300 * MS: RA.with_(current=(1, 0)), 600 * MS: RB.with_(current=(3, 0))}, NS)
+    dev = model_device(resolution=(0.1, 0.00001, 0.01))
+    lines, _ = run_replay(cap.tx, dev, fmt=fmt, channels=["m0.ch1"], rows_per_s=1, start_ns=S0)
+    rows = lines if fmt == "legacy" else [x for x in lines if '"record":"measurement"' in x]
+    assert [value in f"{x}\n" for x in rows].count(True) == 1, rows
+
+
 # --------------------------------------------------------------------------- refusals
 
 

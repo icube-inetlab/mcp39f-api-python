@@ -305,7 +305,7 @@ def test_a_burst_of_faults_through_control_is_reported_by_its_reason(tmp_path, m
         with CliChild("read", "--config", str(config), "-o", str(out)) as child:
             _wait_rows(out, 24)
             control.write_text(mode)
-            time.sleep(0.08)
+            wait_for(file_has(out, '"event":"device_silent"'), 30, "device_silent")
             control.write_text("")
             before = out.read_text().count('"record":"measurement"')
             _wait_rows(out, before + 36)

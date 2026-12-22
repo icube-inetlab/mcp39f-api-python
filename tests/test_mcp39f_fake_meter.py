@@ -389,6 +389,7 @@ def test_an_image_overlays_only_the_bytes_it_names(tmp_path):
 def test_the_record_holds_every_byte_received_and_violations_are_reported(tmp_path):
     record = tmp_path / "rx.bin"
     sent = b"\x5a" + b"\x00" + read_request(0x0002, 32) + WRITE
+    record.write_bytes(b"earlier run")  # kept: the bytes are appended
     with FakeMeterProc("--record", str(record), "--id", "0x04") as proc:
         fd = open_raw(proc.path)
         try:
@@ -398,7 +399,7 @@ def test_the_record_holds_every_byte_received_and_violations_are_reported(tmp_pa
         finally:
             os.close(fd)
         stderr = proc.end()
-    assert record.read_bytes() == sent
+    assert record.read_bytes() == b"earlier run" + sent
     lines = stderr.splitlines()
     assert f"violation: {WRITE.hex()}" in lines
     assert lines[-1] == f"received {len(sent)} bytes, answered 3, violations 1"
@@ -535,6 +536,9 @@ OTHER_READS = {
     "shorter": (0x0002, 31),
     "same length elsewhere": (0x0004, 32),
 }
+# No reads: the ID probe, a write of the N held, a frame A read with a bad checksum, a violation.
+NO_READS = b"\x5a" + accumulation_write(4) + read_request(0x0002, 32)[:-1] + b"\x00" + WRITE
+NO_READS_ANSWERS = bytes([NAK, 0x03, ACK, CSFAIL, NAK])
 
 
 @pytest.fixture
@@ -562,6 +566,7 @@ def test_only_a_whole_frame_a_read_advances_a_played_log(playing, address, count
     meter, clock, _, (first, second, third) = playing
     assert _read(meter, 0x0002, 32) == first.frame_a()
     clock.now += 1_500 * MS  # the second result is due
+    assert meter.feed(NO_READS) == NO_READS_ANSWERS
     assert _read(meter, address, count) == bytes(make_image(first)[address : address + count])
     assert _read(meter, 0x0022, 12) == first.frame_b()
     assert _read(meter, 0x0002, 32) == second.frame_a()
@@ -574,6 +579,7 @@ def test_only_a_whole_frame_a_read_advances_a_played_log(playing, address, count
 @pytest.mark.parametrize(("address", "count"), list(OTHER_READS.values()), ids=list(OTHER_READS))
 def test_only_a_whole_frame_a_read_starts_the_clock_of_a_log(playing, address, count):
     meter, clock, image, (first, second, _) = playing
+    assert meter.feed(NO_READS) == NO_READS_ANSWERS
     assert _read(meter, address, count) == bytes(image[address : address + count])
     clock.now += 10 * NS  # past the whole log, had that read started its clock
     assert _read(meter, 0x0002, 32) == first.frame_a()

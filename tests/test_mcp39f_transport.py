@@ -150,6 +150,24 @@ def test_a_port_locked_by_another_reader_is_busy():
     assert str(e) == f"{meter.path}: {e.detail} ({HINT_BUSY})"
 
 
+def test_the_port_is_set_to_115200_baud_8n1(monkeypatch):
+    """What is asked of the kernel: a pty keeps no parity or size, whatever is asked."""
+    asked = []
+    real = termios.tcsetattr
+
+    def tcsetattr(fd, when, attributes):
+        asked.append(attributes)
+        real(fd, when, attributes)
+
+    monkeypatch.setattr(termios, "tcsetattr", tcsetattr)
+    with PtyMeter() as meter, SerialPort(meter.path):
+        pass
+    _, _, cflag, _, ispeed, ospeed, _ = asked[-1]
+    assert ispeed == ospeed == termios.B115200
+    framing = termios.CSIZE | termios.PARENB | termios.CSTOPB
+    assert cflag & framing == termios.CS8
+
+
 def test_a_regular_file_as_the_port_is_an_error_without_a_hint(tmp_path):
     path = tmp_path / "not-a-tty"
     path.write_text("x")

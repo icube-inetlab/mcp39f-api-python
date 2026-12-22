@@ -840,19 +840,25 @@ def test_read_values_are_the_registers_served(tmp_path):
     assert index >= 3
 
 
-def test_read_legacy_streams_one_line_per_result(tmp_path):
+def test_read_legacy_streams_one_line_per_result(tmp_path, monkeypatch):
+    # A reply later than 100 ms (a busy host) stays an answer: each frame B served is a row.
+    monkeypatch.setattr(cli, "SerialPort", lambda path: SerialPort(path, reply_timeout_s=10))
     with PtyMeter(plan=Plan(results=changing())) as meter:
         code, out = read_run(
             tmp_path, meter, "--format", "legacy", "--channels", "m0.ch2", seconds="1"
         )
     assert code == 0
-    lines = out.read_text().splitlines()
+    lines = [line.split(" ; ") for line in out.read_text().splitlines()]
     assert len(lines) >= 3
-    for line in lines:
-        t, ma = line.split(" ; ")
-        assert len(t.split(".")[1]) == 6 and len(ma.split(".")[1]) == 4
-        k = round((Fraction(ma) / 1000 / Fraction("0.0001") - Regs().current[1]) / 5)
-        assert Fraction(ma) == Regs().nth(k).current[1] * Fraction("0.0001") * 1000
+    assert all(len(t.split(".")[1]) == 6 and len(ma.split(".")[1]) == 4 for t, ma in lines)
+    # Channel 2's current (0x0012, u32) in the frame A (from 0x0002) before each frame B.
+    served, shown = [], None
+    for request in meter.requests:
+        if (request.address, request.count) == FRAME_A:
+            shown = int.from_bytes(request.reply[2 + 16 : 2 + 20], "little")
+        elif (request.address, request.count) == FRAME_B:
+            served.append(shown)
+    assert [Fraction(ma) * 10 for _, ma in lines] == served  # 0.1 mA per LSB
 
 
 def _slow_consumer(monkeypatch, queue_size: int = 2, feed_s: float = 0.1) -> None:

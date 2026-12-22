@@ -498,19 +498,21 @@ def test_a_start_of_zero_prints_six_decimals():
 
 
 @pytest.mark.parametrize(
-    ("start", "expected_us"),
+    ("start", "expected_us", "row_us"),
     [
-        ("1794839268.000001", 1_794_839_268_000_001),  # a float would lose this microsecond
-        ("1794839268.000000999", 1_794_839_268_000_000),  # truncated, not rounded
-        ("1794839268.646695", 1_794_839_268_646_695),
-        ("0", 0),
-        ("12", 12_000_000),
+        # A float would lose this microsecond.
+        ("1794839268.000001", 1_794_839_268_000_001, 1_794_839_268_020_001),
+        # Truncated, not rounded, and only once the offset (20 ms + 1 ns) is added.
+        ("1794839268.000000999", 1_794_839_268_000_000, 1_794_839_268_020_001),
+        ("1794839268.646695", 1_794_839_268_646_695, 1_794_839_268_666_695),
+        ("0", 0, 20_000),
+        ("12", 12_000_000, 12_020_000),
     ],
 )
-def test_the_start_option_is_exact(tmp_path, start, expected_us):
+def test_the_start_option_is_exact(tmp_path, start, expected_us, row_us):
     cap = Cap(rtt=0)
     cap.a(5 * NS, R0)
-    cap.ab(5 * NS + POLL_NS, R1)
+    cap.ab(5 * NS + POLL_NS + 1, R1)
     capture = cap.write(tmp_path / "cap.jsonl")
     config = write_config(tmp_path, device())
     out = tmp_path / "out.ndjson"
@@ -522,4 +524,4 @@ def test_the_start_option_is_exact(tmp_path, start, expected_us):
     )
     lines = out.read_text().splitlines()
     assert t_us(lines[0]) == expected_us
-    assert t_us(lines[1]) == expected_us + 20_000
+    assert t_us(lines[1]) == row_us
