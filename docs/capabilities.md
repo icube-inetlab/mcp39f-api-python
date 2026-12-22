@@ -93,8 +93,8 @@ Measured in M10 (`docs/hardware-testing.md`):
   start-up the chip then left two gaps of about one result period unanswered
   (two more silences and segments); its first results were zeros
   (`UNCHANGED`), then 240.4 V, and the line frequency read 50.2 to 50.4 Hz,
-  within 0.06 Hz of 50 Hz after 2.6 s. These rows carry no flag of their own:
-  the `status_changed` events (`AC_STATUS`, `VSURGE`) mark the period.
+  within 0.06 Hz of 50 Hz after 2.6 s. No flag of their own marks these rows;
+  at N=0 a result of about 400 V came after `AC_STATUS` had cleared (M15).
 
 ## Limitations
 
