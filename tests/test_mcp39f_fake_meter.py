@@ -5,22 +5,30 @@ the five writes of N (ADR 0024) answered by a lone ACK, its two bytes taken
 into 0x00A8..0x00A9; any other well-formed frame answered NAK and reported
 (``violation: <hex>`` on stderr), the image unchanged; CSFAIL to a bad
 checksum; a byte that starts no frame ignored; ``--image``, ``--log``,
-``--link``, ``--record``, ``--control`` (nak, csfail, garbage: reads only;
+``--link``, ``--record`` (the file there before the port is announced),
+``--control`` (nak, csfail, garbage: reads only;
 silent: nothing answered, writes included); the last stderr line.
 """
 
+import io
 import json
 import os
 import select
 import signal
+import subprocess
+import sys
 import time
+import types
 
 import pytest
-from mcp39f.tools.fake_meter import FakeMeter
+from mcp39f.tools import fake_meter
+from mcp39f.tools.fake_meter import FakeMeter, timeline
 from mcp39f_support import (
     ACK,
     CSFAIL,
+    MS,
     NAK,
+    NS,
     WRITE_REQUESTS,
     Cap,
     FakeMeterProc,
@@ -28,6 +36,7 @@ from mcp39f_support import (
     accumulation_write,
     ack_reply,
     checksum,
+    child_env,
     device,
     exchange,
     image_json,
@@ -35,6 +44,7 @@ from mcp39f_support import (
     open_raw,
     read_request,
     run_cli,
+    wait_for,
     write_config,
     write_request,
 )
@@ -491,26 +501,147 @@ def test_a_log_plays_only_its_frames_a_and_b_from_its_first_frame_a(tmp_path):
     assert configuration == [bench, bench]
 
 
-def test_a_log_is_played_over_time_from_the_first_register_read(tmp_path):
-    first, second, third = Regs().nth(11), Regs().nth(12), Regs().nth(13)
-    cap = Cap(rtt=1_000_000)
-    base = 50 * 10**9
-    cap.a(base, first).b(base + 2_000_000, first)
-    cap.a(base + 10**9, second).b(base + 10**9 + 2_000_000, second)
-    cap.a(base + 2 * 10**9, third).b(base + 2 * 10**9 + 2_000_000, third)
-    log = cap.write(tmp_path / "log.jsonl")
+def _three_results(tmp_path):
+    """A log of three results 1 s apart, and them."""
+    regs = [Regs().nth(k) for k in (11, 12, 13)]
+    cap = Cap(rtt=MS)
+    for k, r in enumerate(regs):
+        cap.ab(50 * NS + k * NS, r, b_after=2 * MS)
+    return cap.write(tmp_path / "log.jsonl"), regs
+
+
+def test_a_log_is_played_over_time_from_the_first_frame_a_read(tmp_path):
+    """The process on the real clock reaches the log's last result; the results before it
+    and their exact times are checked on a fake clock below."""
+    log, (_, _, last) = _three_results(tmp_path)
+    shown = ack_reply(last.frame_a())
     with FakeMeterProc("--log", str(log)) as proc:
         fd = open_raw(proc.path)
         try:
-            start = time.monotonic()
-            got = [exchange(fd, read_request(0x0002, 32), 35)]
-            got_b = [exchange(fd, read_request(0x0022, 12), 15)]
-            for at in (1.5, 2.5):
-                time.sleep(max(0.0, start + at - time.monotonic()))
-                got.append(exchange(fd, read_request(0x0002, 32), 35))
-                got_b.append(exchange(fd, read_request(0x0022, 12), 15))
+            wait_for(lambda: exchange(fd, read_request(0x0002, 32), 35) == shown, 15, "the end")
+            assert exchange(fd, read_request(0x0022, 12), 15) == ack_reply(last.frame_b())
         finally:
             os.close(fd)
         proc.end()
-    assert got == [ack_reply(r.frame_a()) for r in (first, second, third)]
-    assert got_b == [ack_reply(r.frame_b()) for r in (first, second, third)]
+
+
+# --------------------------------------------------------------------------- a log's clock
+
+# A longer read than frame A's 32 bytes does not exist: the chip's replies hold no more.
+OTHER_READS = {
+    "frame B": (0x0022, 12),
+    "configuration": (0x00A0, 10),
+    "n": (0x00A8, 2),
+    "shorter": (0x0002, 31),
+    "same length elsewhere": (0x0004, 32),
+}
+
+
+@pytest.fixture
+def playing(tmp_path, monkeypatch):
+    """A meter playing three results 1 s apart on a clock the test moves: (meter, clock,
+    the image it holds before the log, the results)."""
+    log, regs = _three_results(tmp_path)
+    clock = types.SimpleNamespace(now=7_000 * NS)
+    fake_time = types.SimpleNamespace(monotonic_ns=lambda: clock.now)
+    monkeypatch.setattr(fake_meter, "time", fake_time)
+    image = make_image(R5)
+    return FakeMeter(bytearray(image), timeline(log), 0x03, None), clock, image, regs
+
+
+def _read(meter: FakeMeter, address: int, count: int) -> bytes:
+    reply = meter.feed(read_request(address, count))
+    assert reply == ack_reply(reply[2:-1])
+    return reply[2:-1]
+
+
+@pytest.mark.parametrize(("address", "count"), list(OTHER_READS.values()), ids=list(OTHER_READS))
+def test_only_a_whole_frame_a_read_advances_a_played_log(playing, address, count):
+    """A frame B belongs to the instant of the frame A before it, whatever time passes and
+    whatever else is read in between."""
+    meter, clock, _, (first, second, third) = playing
+    assert _read(meter, 0x0002, 32) == first.frame_a()
+    clock.now += 1_500 * MS  # the second result is due
+    assert _read(meter, address, count) == bytes(make_image(first)[address : address + count])
+    assert _read(meter, 0x0022, 12) == first.frame_b()
+    assert _read(meter, 0x0002, 32) == second.frame_a()
+    clock.now += 3_600 * NS
+    assert _read(meter, 0x0022, 12) == second.frame_b()
+    assert _read(meter, 0x0002, 32) == third.frame_a()
+    assert _read(meter, 0x0022, 12) == third.frame_b()
+
+
+@pytest.mark.parametrize(("address", "count"), list(OTHER_READS.values()), ids=list(OTHER_READS))
+def test_only_a_whole_frame_a_read_starts_the_clock_of_a_log(playing, address, count):
+    meter, clock, image, (first, second, _) = playing
+    assert _read(meter, address, count) == bytes(image[address : address + count])
+    clock.now += 10 * NS  # past the whole log, had that read started its clock
+    assert _read(meter, 0x0002, 32) == first.frame_a()
+    clock.now += NS - 1
+    assert _read(meter, 0x0002, 32) == first.frame_a()
+    clock.now += 1
+    assert _read(meter, 0x0002, 32) == second.frame_a()
+
+
+# --------------------------------------------------------------------------- the record file
+
+
+class _Announced(io.StringIO):
+    """stdout: notes what ``look`` sees when the port is printed, then ends the tool."""
+
+    def __init__(self, look) -> None:
+        super().__init__()
+        self.look = look
+        self.seen: list[bool] = []
+
+    def write(self, text: str) -> int:
+        self.seen.append(self.look())
+        return super().write(text)
+
+    def flush(self) -> None:
+        if self.getvalue().endswith("\n"):
+            assert callable(signal.getsignal(signal.SIGTERM)), "no handler: it would kill pytest"
+            signal.raise_signal(signal.SIGTERM)
+
+
+def test_the_record_file_is_there_before_the_port_is_announced(tmp_path, monkeypatch):
+    """A client that connects as soon as it sees the link or the printed path finds it."""
+    record, link = tmp_path / "rx.bin", tmp_path / "meter"
+    out = _Announced(record.is_file)
+    linked: list[bool] = []
+    real_symlink = os.symlink
+
+    def symlink(*args, **kwargs):
+        linked.append(record.is_file())
+        real_symlink(*args, **kwargs)
+
+    def expired(*_):
+        raise AssertionError("the tool did not end within 20 s")
+
+    monkeypatch.setattr(os, "symlink", symlink)
+    monkeypatch.setattr(sys, "stdout", out)
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(20)
+    try:
+        assert fake_meter.main(["--record", str(record), "--link", str(link)]) == 0
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+    assert out.getvalue().startswith("/dev/pts/")
+    assert linked == [True]
+    assert out.seen and all(out.seen)
+
+
+def test_a_record_that_cannot_be_opened_announces_no_port(tmp_path):
+    record, link = tmp_path / "absent" / "rx.bin", tmp_path / "meter"
+    done = subprocess.run(
+        [sys.executable, "-m", "mcp39f.tools.fake_meter"]
+        + ["--record", str(record), "--link", str(link)],
+        capture_output=True,
+        env=child_env(),
+        timeout=30,
+    )
+    assert done.returncode != 0
+    assert str(record) in done.stderr.decode()
+    assert done.stdout == b""
+    assert not os.path.lexists(link)

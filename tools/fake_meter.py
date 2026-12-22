@@ -172,12 +172,15 @@ class FakeMeter:
         address, count = frame[3] << 8 | frame[4], frame[6]
         if address + count > REGISTERS:
             return self._answer(bytes([NAK]), is_read=False)
-        self._advance()
+        if (address, count) == (FRAME_A_ADDR, FRAME_A_BYTES):
+            self._advance()
         body = bytes([ACK, reply_bytes(count)]) + bytes(self._image[address : address + count])
         return self._answer(body + bytes([checksum(body)]), is_read=True)
 
     def _advance(self) -> None:
-        """Apply the capture's updates that are due, counted from the first register read."""
+        """Apply the capture's updates that are due, counted from the first frame A read.
+
+        On a frame A read only: a frame B always belongs to the frame A before it."""
         now_ns = time.monotonic_ns()
         if self._origin_ns is None:
             self._origin_ns = now_ns
@@ -223,6 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     tty.setraw(slave)  # bytes pass unchanged before the driver configures the port
     os.set_blocking(master, False)
     path = os.ttyname(slave)
+    record = None if args.record is None else args.record.open("ab")  # before the port is announced
     if args.link:
         args.link.symlink_to(path)
     stop = threading.Event()
@@ -230,7 +234,6 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(sig, lambda *_: stop.set())
     print(path, flush=True)
     received = 0
-    record = None if args.record is None else args.record.open("ab")
     try:
         while not stop.is_set():
             ready, _, _ = select.select([master], [], [], 0.05)
