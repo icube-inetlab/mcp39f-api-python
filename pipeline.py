@@ -64,7 +64,7 @@ class Pipeline:
             self._run_t = _run_time(anchor, start_mono_ns)
         else:
             self._run_t = self._replay_start_ns
-        self._floor_ns = self._run_t  # the latest time stamped or emitted
+        self._floor_ns = self._run_t  # the latest time stamped
         self._averager = None if rows_per_s is None else Averager(rows_per_s)
         self._formatter = RichFormatter(selection, __version__, rows_per_s, meter)
         self._started = False
@@ -264,6 +264,8 @@ class Pipeline:
 
     def _format(self, items: list[Item]) -> list[str]:
         """Through the averager when -s is set, then to lines."""
+        if items:  # all of one instant; the averager may hold them back
+            self._floor_ns = max(self._floor_ns, items[0].t_ns)
         if self._averager is None:
             return self._write(items)
         final: list[Item] = []
@@ -275,7 +277,6 @@ class Pipeline:
         """Final items (values or -s rows, events) to lines; counts them."""
         out: list[str] = []
         for item in items:
-            self._floor_ns = max(self._floor_ns, item.t_ns)
             if isinstance(item, Event):
                 self.accounting.events[str(item.spec.kind)] += 1
                 if self._rich:

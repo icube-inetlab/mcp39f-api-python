@@ -25,9 +25,10 @@ chip's counters are off and turning them on needs a write (docs/protocol.md).
   stamp of the run's first poll (monitoring builds the pipeline at its first
   reading), the realtime of that stamp. The same anchor serves the first
   segment.
-- A segment whose first time would fall before the last time emitted (host
-  clock stepped back between segments) is shifted forward to it; the summary
-  counts these shifts (`timing.shifted_segments`, `timing.shifted_ns`).
+- A segment whose first time would fall before the run's last time (host clock
+  stepped back between segments) is shifted forward to it, with `-s` too, where
+  the last time may still be in the averager; the summary counts these shifts
+  (`timing.shifted_segments`, `timing.shifted_ns`).
 - Replay: time = `--start` (default 0) + the offset of the stamp from the first
   reading's stamp.
 - What a time means: the values cover the 2^N line cycles that ended at most

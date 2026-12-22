@@ -6,8 +6,8 @@ into epoch time: immune to NTP steps within a segment. Each anchor reads the
 realtime between two monotonic reads (:class:`SystemClock`).
 
 Monotonic stamps never step back, so times never do within a segment. A segment
-whose first time would fall before the last time already emitted (the host
-clock was stepped back between segments) is shifted forward to it, so ``t``
+whose first time would fall before the last time given out (the host clock
+was stepped back between segments) is shifted forward to it, so ``t``
 never decreases; the shift is counted.
 
 A replay has no clock to read: it is given one fixed anchor.
@@ -69,7 +69,7 @@ class Timing:
         self.shifted_ns = 0
 
     def stamp(self, t_mono_ns: int, new_segment: bool, floor_ns: int) -> int:
-        """Epoch ns of a reading; ``floor_ns`` is the last time already emitted."""
+        """Epoch ns of a reading; ``floor_ns`` is the last time given out."""
         if new_segment or self._anchor is None:
             self._anchor = self._take_anchor()
             self._shift_ns = 0

@@ -4,13 +4,14 @@
 monotonic), the tightest kept, realtime paired with its floored midpoint, exact
 past 2**53 ns. ``Timing`` through the pipeline: one anchor per segment (the
 build's for the first), times never decrease, immune to a realtime step within
-a segment, a segment that would start before the last time emitted shifted
-forward and counted. The run record's time; replay time = start + offset,
+a segment, a segment that would start before the last time stamped shifted
+forward and counted, with ``-s`` too. The run record's time; replay time = start + offset,
 exact to the ns; ``t`` printed with 6 decimals, truncated.
 """
 
 import time
 import types
+from itertools import groupby
 
 import pytest
 from mcp39f import cli
@@ -276,6 +277,186 @@ def test_times_never_decrease_and_the_summary_is_last_in_time():
     stamps = [t_us(line) for line in out]
     assert stamps == sorted(stamps)
     assert records(out)[-1]["record"] == "summary"
+
+
+# ------------------------------------------------------- a stepped host clock, with and without -s
+
+
+def _step(at_ms: int, step_ns: int) -> tuple[int, int]:
+    """The clock read at the monotonic ``at_ms``, the host clock then ``step_ns`` off."""
+    return REAL + at_ms * MS + step_ns, MONO + at_ms * MS
+
+
+def _outline(lines: list[str]) -> list[tuple]:
+    """(kind, segment, t in us from REAL, lines) per run of like lines."""
+    keys = [
+        (kind, rec.get("segment"), t_us(line) - us_of(REAL))
+        for line, rec in zip(lines, records(lines), strict=True)
+        for kind in kinds([rec])
+    ]
+    return [(*key, len(list(group))) for key, group in groupby(keys)]
+
+
+def _two_segments(pipe: Pipeline) -> list[str]:
+    """Results at 120 and 1120 ms, a stall, a second segment at 1500 ms, its result at
+    1520 ms. With -s 1 the value of 1120 ms is still held when the segment starts."""
+    out = pipe.feed(_r(Kind.BASELINE, MONO, R0))
+    out += pipe.feed(_r(Kind.RESULT, MONO + 120 * MS, R1))
+    out += pipe.feed(_r(Kind.RESULT, MONO + 1_120 * MS, R2))
+    out += pipe.feed(_r(Kind.BASELINE, MONO + 1_500 * MS, R3))
+    return out + pipe.feed(_r(Kind.RESULT, MONO + 1_520 * MS, R0))
+
+
+def _expected(rows_per_s: int | None, start_us: int, bucket_us: int, end_us: int) -> list[tuple]:
+    """``_two_segments`` written out: the second segment starts at ``start_us``, its
+    result falls in the 1 s bucket that starts at ``bucket_us``."""
+    if rows_per_s is None:
+        return [
+            ("run", None, 0, 1),
+            ("measurement", 0, 120_000, 12),
+            ("measurement", 0, 1_120_000, 12),
+            ("event:polling_stalled", 1, start_us, 1),
+            ("measurement", 1, start_us + 20_000, 12),
+            ("summary", None, end_us, 1),
+        ]
+    return [
+        ("run", None, 0, 1),
+        ("measurement", 0, 0, 12),
+        ("measurement", 0, 1_000_000, 12),
+        ("measurement", 1, bucket_us, 12),  # a bucket's rows, then its events
+        ("event:polling_stalled", 1, start_us, 1),
+        ("summary", None, end_us, 1),
+    ]
+
+
+@pytest.mark.parametrize("rows_per_s", [None, 1])
+@pytest.mark.parametrize(
+    ("step_ns", "shift_ns"),
+    [
+        (-5 * NS, 4_620 * MS),  # 1500 ms becomes -3500 ms, the last time is 1120 ms
+        (-600 * MS, 220 * MS),  # less than the 1 s of -s 1: 900 ms, in the bucket before
+        (-380 * MS - 1, 1),  # 1 ns before the last time
+    ],
+    ids=["back-5s", "back-600ms", "back-to-1ns-before"],
+)
+def test_a_clock_stepped_back_between_segments_never_steps_the_output_back(
+    rows_per_s, step_ns, shift_ns
+):
+    """The shift goes to the last time stamped, also when -s still holds its value."""
+    clock = ScriptedClock((REAL, MONO), _step(1_501, step_ns), _step(1_600, step_ns), strict=True)
+    pipe = _live(clock, rows_per_s=rows_per_s)
+    lines = _two_segments(pipe) + pipe.finish("seconds")
+    # The summary: the stepped clock's 1600 ms, never before the last result's 1140 ms.
+    end_us = max(1_140_000, (1_600 * MS + step_ns) // 1000)
+    assert _outline(lines) == _expected(rows_per_s, 1_120_000, 1_000_000, end_us)
+    assert records(lines)[-1]["timing"] == {"shifted_segments": 1, "shifted_ns": shift_ns}
+
+
+@pytest.mark.parametrize("rows_per_s", [None, 1])
+@pytest.mark.parametrize(
+    ("step_ns", "start_us", "bucket_us"),
+    [
+        (2 * NS, 3_500_000, 3_000_000),
+        (-380 * MS, 1_120_000, 1_000_000),  # exactly the last time: not before it
+    ],
+    ids=["forward-2s", "back-to-the-last-time"],
+)
+def test_a_clock_step_that_ends_at_or_after_the_last_time_shifts_nothing(
+    rows_per_s, step_ns, start_us, bucket_us
+):
+    clock = ScriptedClock((REAL, MONO), _step(1_501, step_ns), _step(1_600, step_ns), strict=True)
+    pipe = _live(clock, rows_per_s=rows_per_s)
+    lines = _two_segments(pipe) + pipe.finish("seconds")
+    end_us = (1_600 * MS + step_ns) // 1000
+    assert _outline(lines) == _expected(rows_per_s, start_us, bucket_us, end_us)
+    assert records(lines)[-1]["timing"] == {"shifted_segments": 0, "shifted_ns": 0}
+
+
+@pytest.mark.parametrize("rows_per_s", [None, 1])
+def test_two_steps_back_in_one_run_shift_two_segments(rows_per_s):
+    back_5, back_8 = -5 * NS, -8 * NS
+    clock = ScriptedClock(
+        (REAL, MONO), _step(1_501, back_5), _step(2_501, back_8), _step(2_600, back_8), strict=True
+    )
+    pipe = _live(clock, rows_per_s=rows_per_s)
+    lines = _two_segments(pipe)
+    lines += pipe.feed(_r(Kind.BASELINE, MONO + 2_500 * MS, R1))  # again to the last, 1140 ms
+    lines += pipe.feed(_r(Kind.RESULT, MONO + 2_520 * MS, R2))
+    lines += pipe.finish("seconds")
+    outline = _outline(lines)
+    if rows_per_s is None:
+        expected = _expected(None, 1_120_000, 1_000_000, 0)[:-1] + [
+            ("event:polling_stalled", 2, 1_140_000, 1),
+            ("measurement", 2, 1_160_000, 12),
+        ]
+    else:
+        expected = [
+            ("run", None, 0, 1),
+            ("measurement", 0, 0, 12),
+            ("measurement", 0, 1_000_000, 12),
+            ("measurement", 1, 1_000_000, 12),
+            ("measurement", 2, 1_000_000, 12),
+            ("event:polling_stalled", 1, 1_120_000, 1),
+            ("event:polling_stalled", 2, 1_140_000, 1),
+        ]
+    assert outline == [*expected, ("summary", None, 1_160_000, 1)]
+    shift = (5_000 - 380 + 8_000 - 1_360) * MS
+    assert records(lines)[-1]["timing"] == {"shifted_segments": 2, "shifted_ns": shift}
+
+
+@pytest.mark.parametrize("rows_per_s", [None, 1])
+def test_a_step_back_after_a_fault_event_starts_at_the_events_time(rows_per_s):
+    """``device_silent`` at 1450 ms, waiting in the averager with -s, is the last time."""
+    back = -600 * MS
+    clock = ScriptedClock((REAL, MONO), _step(1_501, back), _step(1_600, back), strict=True)
+    pipe = _live(clock, rows_per_s=rows_per_s)
+    lines = pipe.feed(_r(Kind.BASELINE, MONO, R0))
+    lines += pipe.feed(_r(Kind.RESULT, MONO + 1_120 * MS, R1))
+    lines += pipe.feed(_silent(MONO + 1_450 * MS))
+    lines += pipe.feed(_r(Kind.BASELINE, MONO + 1_500 * MS, R2))
+    lines += pipe.feed(_r(Kind.RESULT, MONO + 1_520 * MS, R3))
+    lines += pipe.finish("seconds")
+    silent = ("event:device_silent", 0, 1_450_000, 1)
+    restored = ("event:device_restored", 1, 1_450_000, 1)
+    if rows_per_s is None:
+        body = [
+            ("measurement", 0, 1_120_000, 12),
+            silent,
+            restored,
+            ("measurement", 1, 1_470_000, 12),
+        ]
+    else:
+        body = [
+            ("measurement", 0, 1_000_000, 12),
+            ("measurement", 1, 1_000_000, 12),
+            silent,
+            restored,
+        ]
+    assert _outline(lines) == [("run", None, 0, 1), *body, ("summary", None, 1_470_000, 1)]
+    timing_body = {"shifted_segments": 1, "shifted_ns": 550 * MS}
+    assert records(lines)[-1]["timing"] == timing_body
+
+
+@pytest.mark.parametrize("rows_per_s", [None, 1])
+def test_the_summary_is_never_before_the_last_time_stamped(rows_per_s):
+    """The clock stepped back at the end only: the last value's 1120 ms, not its row's."""
+    clock = ScriptedClock((REAL, MONO), _step(1_200, -5 * NS), strict=True)
+    pipe = _live(clock, rows_per_s=rows_per_s)
+    pipe.feed(_r(Kind.BASELINE, MONO, R0))
+    pipe.feed(_r(Kind.RESULT, MONO + 1_120 * MS, R1))
+    end = pipe.finish("seconds")
+    assert t_us(end[-1]) == us_of(REAL + 1_120 * MS)
+    assert records(end)[-1]["timing"] == {"shifted_segments": 0, "shifted_ns": 0}
+
+
+@pytest.mark.parametrize("rows_per_s", [None, 1])
+def test_a_replay_of_two_segments_keeps_its_offsets_and_shifts_nothing(rows_per_s):
+    pipe = Pipeline(select(model_device(), "rich"), rows_per_s, replay_start_ns=REAL)
+    lines = _two_segments(pipe) + pipe.finish("eof")
+    assert _outline(lines) == _expected(rows_per_s, 1_500_000, 1_000_000, 1_520_000)
+    summary = records(lines)[-1]
+    assert summary["timing"] == {"shifted_segments": 0, "shifted_ns": 0}
+    assert summary["rows"] == 36 and summary["values"]["emitted"] == 36
 
 
 # --------------------------------------------------------------------------- replay time
